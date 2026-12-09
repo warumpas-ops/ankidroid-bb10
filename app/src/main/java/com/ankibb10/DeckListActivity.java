@@ -439,17 +439,28 @@ public class DeckListActivity extends Activity {
     }
 
     private void showRevisePickerDialog() {
-        if (ankiDb == null || rootNodes == null || rootNodes.isEmpty()) {
+        if (!syncManager.hasLocalCollection() || rootNodes == null || rootNodes.isEmpty()) {
             Toast.makeText(this, "No decks loaded", Toast.LENGTH_SHORT).show();
             return;
         }
 
         final List<Deck> parentDecks = new ArrayList<Deck>();
         final List<Integer> studiedCounts = new ArrayList<Integer>();
-        for (DeckNode root : rootNodes) {
-            if (root.deck != null) {
-                parentDecks.add(root.deck);
-                studiedCounts.add(ankiDb.countStudiedCards(root.deck.id));
+        AnkiDatabase db = null;
+        try {
+            db = new AnkiDatabase(syncManager.getDbPath());
+            for (DeckNode root : rootNodes) {
+                if (root.deck != null) {
+                    parentDecks.add(root.deck);
+                    studiedCounts.add(db.countStudiedCards(root.deck.id));
+                }
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open collection: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            return;
+        } finally {
+            if (db != null) {
+                try { db.close(); } catch (Exception ignored) {}
             }
         }
         if (parentDecks.isEmpty()) {
