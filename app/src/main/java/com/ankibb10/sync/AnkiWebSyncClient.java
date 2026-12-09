@@ -309,7 +309,7 @@ public class AnkiWebSyncClient {
         gzos.close();
         fis.close();
 
-        // 2. Build multipart prefix and suffix
+        // 2. Build multipart prefix and suffix, then assemble into one exact-length temp file
         String boundary = "----AnkiSync" + System.currentTimeMillis();
         String CRLF = "\r\n";
 
@@ -327,31 +327,56 @@ public class AnkiWebSyncClient {
 
         byte[] prefix = prefixBuf.toByteArray();
         byte[] suffix = suffixBuf.toByteArray();
-        long totalLength = prefix.length + tempGz.length() + suffix.length;
 
+        File tempMultipart = new File(dbPath + ".upload.mp");
+        if (tempMultipart.exists()) tempMultipart.delete();
+        FileOutputStream mpOut = new FileOutputStream(tempMultipart);
+        try {
+            mpOut.write(prefix);
+            FileInputStream gzIn = new FileInputStream(tempGz);
+            try {
+                while ((n = gzIn.read(buf)) != -1) {
+                    mpOut.write(buf, 0, n);
+                }
+            } finally {
+                gzIn.close();
+            }
+            mpOut.write(suffix);
+            mpOut.flush();
+        } finally {
+            mpOut.close();
+            tempGz.delete();
+        }
+
+        long totalLength = tempMultipart.length();
         HttpURLConnection conn = openConnection(mSyncBase + "/upload", "POST");
         conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
         conn.setDoOutput(true);
         conn.setConnectTimeout(60000);
         conn.setReadTimeout(300000);
-        conn.setFixedLengthStreamingMode((int) totalLength);
+        if (android.os.Build.VERSION.SDK_INT >= 19) {
+            conn.setFixedLengthStreamingMode(totalLength);
+        } else {
+            conn.setFixedLengthStreamingMode((int) totalLength);
+        }
 
         OutputStream os = conn.getOutputStream();
-        os.write(prefix);
-
-        // 3. Stream compressed file directly to connection
-        FileInputStream gzIn = new FileInputStream(tempGz);
-        while ((n = gzIn.read(buf)) != -1) {
-            os.write(buf, 0, n);
+        FileInputStream mpIn = new FileInputStream(tempMultipart);
+        long remaining = totalLength;
+        try {
+            while (remaining > 0) {
+                int toRead = (int) Math.min(buf.length, remaining);
+                n = mpIn.read(buf, 0, toRead);
+                if (n == -1) break;
+                os.write(buf, 0, n);
+                remaining -= n;
+            }
+            os.flush();
+        } finally {
+            mpIn.close();
+            os.close();
+            tempMultipart.delete();
         }
-        gzIn.close();
-
-        os.write(suffix);
-        os.flush();
-        os.close();
-
-        // Clean up temporary gzip file
-        tempGz.delete();
 
         int code = conn.getResponseCode();
         Log.i(TAG, "Upload response code: " + code);

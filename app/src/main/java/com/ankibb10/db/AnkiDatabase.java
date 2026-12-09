@@ -424,14 +424,28 @@ public class AnkiDatabase {
     }
 
     public int countNew(long did) {
+        List<Long> ids = getDeckAndChildrenIds(did);
+        if (ids.size() <= 1) {
+            return countNewSingle(did);
+        }
+        int sum = 0;
+        for (long subDid : ids) {
+            sum += countNewSingle(subDid);
+        }
+        DeckConfig parentCfg = getDeckConf(did);
+        int parentRem = Math.max(0, parentCfg.newPerDay - countNewStudiedToday(did));
+        return Math.min(sum, parentRem);
+    }
+
+    private int countNewSingle(long did) {
         DeckConfig cfg = getDeckConf(did);
-        int studiedToday = countNewStudiedToday(did);
+        int studiedToday = countNewStudiedTodaySingle(did);
         int remainingAllowance = Math.max(0, cfg.newPerDay - studiedToday);
         if (remainingAllowance <= 0) return 0;
 
-        List<Long> ids = getDeckAndChildrenIds(did);
         Cursor c = mDb.rawQuery(
-                "SELECT COUNT(*) FROM cards WHERE did IN (" + makeInClause(ids) + ") AND queue=0", null);
+                "SELECT COUNT(*) FROM cards WHERE did = ? AND queue=0",
+                new String[]{String.valueOf(did)});
         int n = 0;
         if (c.moveToFirst()) n = c.getInt(0);
         c.close();
@@ -451,15 +465,28 @@ public class AnkiDatabase {
     }
 
     public int countReview(long did, int today) {
+        List<Long> ids = getDeckAndChildrenIds(did);
+        if (ids.size() <= 1) {
+            return countReviewSingle(did, today);
+        }
+        int sum = 0;
+        for (long subDid : ids) {
+            sum += countReviewSingle(subDid, today);
+        }
+        DeckConfig parentCfg = getDeckConf(did);
+        int parentRem = Math.max(0, parentCfg.maxReviews - countReviewStudiedToday(did));
+        return Math.min(sum, parentRem);
+    }
+
+    private int countReviewSingle(long did, int today) {
         DeckConfig cfg = getDeckConf(did);
-        int studiedToday = countReviewStudiedToday(did);
+        int studiedToday = countReviewStudiedTodaySingle(did);
         int remainingAllowance = Math.max(0, cfg.maxReviews - studiedToday);
         if (remainingAllowance <= 0) return 0;
 
-        List<Long> ids = getDeckAndChildrenIds(did);
         Cursor c = mDb.rawQuery(
-                "SELECT COUNT(*) FROM cards WHERE did IN (" + makeInClause(ids) + ") AND queue=2 AND due<=?",
-                new String[]{String.valueOf(today)});
+                "SELECT COUNT(*) FROM cards WHERE did = ? AND queue=2 AND due<=?",
+                new String[]{String.valueOf(did), String.valueOf(today)});
         int n = 0;
         if (c.moveToFirst()) n = c.getInt(0);
         c.close();
