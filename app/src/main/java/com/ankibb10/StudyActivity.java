@@ -33,8 +33,10 @@ import java.util.regex.Matcher;
 public class StudyActivity extends Activity {
     private static final String TAG = "StudyActivity";
 
-    public static final String EXTRA_DECK_ID   = "deck_id";
-    public static final String EXTRA_DECK_NAME = "deck_name";
+    public static final String EXTRA_DECK_ID        = "deck_id";
+    public static final String EXTRA_DECK_NAME      = "deck_name";
+    public static final String EXTRA_REVISION       = "revision_mode";
+    public static final String EXTRA_REVISION_LIMIT = "revision_limit";
 
     private ImageButton  btnBack;
     private ImageButton  btnAudio;
@@ -43,6 +45,7 @@ public class StudyActivity extends Activity {
     private WebView      wvCard;
     private View         layoutDone;
     private Button       btnDoneBack;
+    private Button       btnDoneRevise;
 
     private MediaPlayer  mediaPlayer;
     private List<String> currentCardSounds = new ArrayList<String>();
@@ -60,7 +63,9 @@ public class StudyActivity extends Activity {
     private Queue<Card>  cardQueue = new LinkedList<Card>();
     private Card         currentCard;
     private boolean      showingBack = false;
+    private boolean      isRevisionMode = false;
     private long         deckId;
+    private String       deckNameStr;
 
     // Configurable Key Mappings
     private String mapShowAnswer, mapAgain, mapHard, mapGood, mapEasy;
@@ -73,8 +78,9 @@ public class StudyActivity extends Activity {
 
         try {
             deckId = getIntent().getLongExtra(EXTRA_DECK_ID, -1);
-            String deckName = getIntent().getStringExtra(EXTRA_DECK_NAME);
-            if (deckName != null) setTitle(deckName);
+            deckNameStr = getIntent().getStringExtra(EXTRA_DECK_NAME);
+            isRevisionMode = getIntent().getBooleanExtra(EXTRA_REVISION, false);
+            if (deckNameStr != null) setTitle(deckNameStr);
 
             btnBack          = (ImageButton) findViewById(R.id.btn_study_back);
             tvDeckName       = (TextView) findViewById(R.id.tv_deck_study_name);
@@ -84,6 +90,7 @@ public class StudyActivity extends Activity {
             wvCard           = (WebView)  findViewById(R.id.wv_card);
             layoutDone       = findViewById(R.id.tv_done);
             btnDoneBack      = (Button)   findViewById(R.id.btn_done_back);
+            btnDoneRevise    = (Button)   findViewById(R.id.btn_done_revise);
 
             llFrontAnswer    = (LinearLayout) findViewById(R.id.ll_front_answer);
             btnShowAnswer    = (Button)       findViewById(R.id.btn_show_answer);
@@ -104,10 +111,11 @@ public class StudyActivity extends Activity {
             tvLblGood        = (TextView) findViewById(R.id.tv_lbl_good);
             tvLblEasy        = (TextView) findViewById(R.id.tv_lbl_easy);
 
-            if (deckName != null && tvDeckName != null) {
+            if (deckNameStr != null && tvDeckName != null) {
                 // If it's a subdeck, show leaf name in title bar
-                String[] parts = deckName.split("::");
-                tvDeckName.setText(parts[parts.length - 1]);
+                String[] parts = deckNameStr.split("::");
+                String leaf = parts[parts.length - 1];
+                tvDeckName.setText(isRevisionMode ? "[REV] " + leaf : leaf);
             }
 
             btnAudio = (ImageButton) findViewById(R.id.btn_study_audio);
@@ -127,6 +135,10 @@ public class StudyActivity extends Activity {
                 btnDoneBack.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) { finish(); }
                 });
+            }
+
+            if (btnDoneRevise != null) {
+                btnDoneRevise.setVisibility(View.GONE);
             }
 
             // Configure WebView
@@ -171,9 +183,17 @@ public class StudyActivity extends Activity {
                 return;
             }
 
-            List<Card> due = db.getDueCards(deckId);
+            int revLimit = getIntent().getIntExtra(EXTRA_REVISION_LIMIT, 25);
+            List<Card> due = isRevisionMode
+                    ? db.getRevisionCards(deckId, revLimit)
+                    : db.getDueCards(deckId);
             if (due != null) {
                 cardQueue.addAll(due);
+            }
+            if (isRevisionMode && cardQueue.isEmpty()) {
+                Toast.makeText(this, "No studied cards in this deck yet", Toast.LENGTH_SHORT).show();
+                finish();
+                return;
             }
 
             loadKeyMappings();
@@ -221,9 +241,11 @@ public class StudyActivity extends Activity {
             try { db.close(); } catch (Exception ignored) {}
             db = null;
         }
-        SyncManager sm = new SyncManager(this);
-        if (sm.isLoggedIn() && sm.isNetworkAvailable()) {
-            sm.autoSync(null);
+        if (!isRevisionMode) {
+            SyncManager sm = new SyncManager(this);
+            if (sm.isLoggedIn() && sm.isNetworkAvailable()) {
+                sm.autoSync(null);
+            }
         }
     }
 
@@ -349,7 +371,12 @@ public class StudyActivity extends Activity {
         if (llFrontAnswer != null) llFrontAnswer.setVisibility(View.GONE);
         if (llBackRatings != null) llBackRatings.setVisibility(View.VISIBLE);
 
-        if (scheduler != null && currentCard != null) {
+        if (isRevisionMode) {
+            if (tvIvlAgain != null) tvIvlAgain.setText("again");
+            if (tvIvlHard != null) tvIvlHard.setText("practice");
+            if (tvIvlGood != null) tvIvlGood.setText("practice");
+            if (tvIvlEasy != null) tvIvlEasy.setText("practice");
+        } else if (scheduler != null && currentCard != null) {
             String[] intervals = scheduler.getNextIntervals(currentCard);
             if (tvIvlAgain != null) tvIvlAgain.setText(intervals[0]);
             if (tvIvlHard != null) tvIvlHard.setText(intervals[1]);
@@ -414,6 +441,17 @@ public class StudyActivity extends Activity {
 
         try {
             long timeTaken = System.currentTimeMillis() - currentCard.startedAt;
+            if (isRevisionMode) {
+                // Practice mode: log type=3 cram revlog for daily count & time, never touch cards table
+                if (db != null) {
+                    db.logRevisionPractice(currentCard, ease, timeTaken);
+                }
+                if (ease == Scheduler.EASE_AGAIN) {
+                    cardQueue.add(currentCard);
+                }
+                showNextCard();
+                return;
+            }
             if (scheduler != null) {
                 scheduler.answerCard(currentCard, ease, timeTaken);
             }

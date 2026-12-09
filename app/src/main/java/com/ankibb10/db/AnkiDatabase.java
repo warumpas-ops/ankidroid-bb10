@@ -620,28 +620,35 @@ public class AnkiDatabase {
         return getDueCards(deckId, newAllowance, revAllowance);
     }
 
+    public int countStudiedCards(long deckId) {
+        try {
+            List<Long> didList = getDeckAndChildrenIds(deckId);
+            String inClause = makeInClause(didList);
+            Cursor c = mDb.rawQuery(
+                    "SELECT COUNT(*) FROM cards WHERE did IN (" + inClause + ") AND queue>=0 AND (reps>0 OR type!=0)",
+                    null);
+            int n = 0;
+            if (c.moveToFirst()) n = c.getInt(0);
+            c.close();
+            return n;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     public List<Card> getRevisionCards(long deckId, int limit) {
         List<Card> cards = new ArrayList<Card>();
         List<Long> didList = getDeckAndChildrenIds(deckId);
         String inClause = makeInClause(didList);
+        int effectiveLimit = limit > 0 ? limit : 10000;
 
-        // Prefer cards already studied/seen (reps > 0 or in learn/review queue)
+        // Strictly cards already studied/seen (no new unstudied cards)
         Cursor c = mDb.rawQuery(
                 "SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data " +
-                "FROM cards WHERE did IN (" + inClause + ") AND queue>=0 AND (reps>0 OR queue IN (1,2)) ORDER BY RANDOM() LIMIT ?",
-                new String[]{String.valueOf(limit)});
+                "FROM cards WHERE did IN (" + inClause + ") AND queue>=0 AND (reps>0 OR type!=0) ORDER BY RANDOM() LIMIT ?",
+                new String[]{String.valueOf(effectiveLimit)});
         cards.addAll(rowsToCards(c));
         c.close();
-
-        // Fallback: if none studied yet, allow revising any non-suspended card in deck
-        if (cards.isEmpty()) {
-            c = mDb.rawQuery(
-                    "SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data " +
-                    "FROM cards WHERE did IN (" + inClause + ") AND queue>=0 ORDER BY RANDOM() LIMIT ?",
-                    new String[]{String.valueOf(limit)});
-            cards.addAll(rowsToCards(c));
-            c.close();
-        }
 
         for (Card card : cards) {
             try {
@@ -653,6 +660,12 @@ public class AnkiDatabase {
             }
         }
         return cards;
+    }
+
+    public void logRevisionPractice(Card card, int ease, long timeTakenMs) {
+        if (card == null) return;
+        // type = 3 (Anki cram/practice): logs card count & time in revlog without touching cards table
+        addRevlog(card.id, ease, card.ivl, card.ivl, card.factor, timeTakenMs, 3);
     }
 
     private List<Card> rowsToCards(Cursor c) {

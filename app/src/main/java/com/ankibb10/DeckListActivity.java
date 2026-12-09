@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -48,6 +49,7 @@ public class DeckListActivity extends Activity {
     private ListView lvDecks;
     private TextView tvEmpty;
     private ImageButton fabAdd;
+    private Button btnReviseFab;
     private ImageButton btnSync, btnOverflow;
     private DeckTreeAdapter adapter;
 
@@ -69,6 +71,7 @@ public class DeckListActivity extends Activity {
         lvDecks     = (ListView) findViewById(R.id.lv_decks);
         tvEmpty     = (TextView) findViewById(R.id.tv_empty);
         fabAdd      = (ImageButton) findViewById(R.id.fab_add);
+        btnReviseFab = (Button) findViewById(R.id.btn_revise_fab);
         btnSync     = (ImageButton) findViewById(R.id.btn_action_sync);
         btnOverflow = (ImageButton) findViewById(R.id.btn_action_overflow);
 
@@ -114,6 +117,14 @@ public class DeckListActivity extends Activity {
             }
         });
 
+        if (btnReviseFab != null) {
+            btnReviseFab.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    showRevisePickerDialog();
+                }
+            });
+        }
+
         if (btnSync != null) {
             btnSync.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -144,6 +155,15 @@ public class DeckListActivity extends Activity {
             lvDecks.setBackgroundColor(bg);
             lvDecks.setDivider(new android.graphics.drawable.ColorDrawable(ThemeManager.getDividerColor(this)));
             lvDecks.setDividerHeight(1);
+        }
+        if (btnReviseFab != null) {
+            float d = getResources().getDisplayMetrics().density;
+            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+            gd.setCornerRadius(22 * d);
+            gd.setColor(ThemeManager.getCardBackgroundColor(this));
+            gd.setStroke((int) Math.max(1, d), ThemeManager.getDividerColor(this));
+            btnReviseFab.setBackgroundDrawable(gd);
+            btnReviseFab.setTextColor(ThemeManager.getPrimaryTextColor(this));
         }
     }
 
@@ -406,11 +426,167 @@ public class DeckListActivity extends Activity {
     }
 
     private void startRevision(Deck deck) {
+        startRevision(deck, 25);
+    }
+
+    private void startRevision(Deck deck, int limit) {
         Intent i = new Intent(DeckListActivity.this, StudyActivity.class);
         i.putExtra(StudyActivity.EXTRA_DECK_ID, deck.id);
         i.putExtra(StudyActivity.EXTRA_DECK_NAME, deck.name);
         i.putExtra(StudyActivity.EXTRA_REVISION, true);
+        i.putExtra(StudyActivity.EXTRA_REVISION_LIMIT, limit);
         startActivity(i);
+    }
+
+    private void showRevisePickerDialog() {
+        if (ankiDb == null || rootNodes == null || rootNodes.isEmpty()) {
+            Toast.makeText(this, "No decks loaded", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final List<Deck> parentDecks = new ArrayList<Deck>();
+        final List<Integer> studiedCounts = new ArrayList<Integer>();
+        for (DeckNode root : rootNodes) {
+            if (root.deck != null) {
+                parentDecks.add(root.deck);
+                studiedCounts.add(ankiDb.countStudiedCards(root.deck.id));
+            }
+        }
+        if (parentDecks.isEmpty()) {
+            Toast.makeText(this, "No parent decks found", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final float d = getResources().getDisplayMetrics().density;
+        final int[] selectedIdx = new int[]{0};
+        for (int i = 0; i < studiedCounts.size(); i++) {
+            if (studiedCounts.get(i) > 0) {
+                selectedIdx[0] = i;
+                break;
+            }
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Revise Studied Cards");
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (14 * d);
+        layout.setPadding(pad, (int) (10 * d), pad, (int) (6 * d));
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText("Only cards already studied (no new cards, no algorithm changes):");
+        tvSub.setTextSize(11f);
+        tvSub.setTextColor(ThemeManager.getSecondaryTextColor(this));
+        layout.addView(tvSub);
+
+        final List<Button> deckBtns = new ArrayList<Button>();
+        for (int i = 0; i < parentDecks.size(); i++) {
+            final int idx = i;
+            Deck dk = parentDecks.get(i);
+            int cnt = studiedCounts.get(i);
+            Button b = new Button(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = (int) (6 * d);
+            b.setLayoutParams(lp);
+            b.setAllCaps(false);
+            b.setGravity(android.view.Gravity.LEFT | android.view.Gravity.CENTER_VERTICAL);
+            b.setPadding((int) (12 * d), (int) (8 * d), (int) (12 * d), (int) (8 * d));
+            b.setText(dk.name + "  (" + cnt + " studied)");
+            b.setTextSize(13f);
+            deckBtns.add(b);
+            layout.addView(b);
+        }
+
+        TextView tvCountLbl = new TextView(this);
+        tvCountLbl.setText("How many cards?");
+        tvCountLbl.setTextSize(12f);
+        tvCountLbl.setTextColor(ThemeManager.getSecondaryTextColor(this));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = (int) (12 * d);
+        clp.bottomMargin = (int) (6 * d);
+        tvCountLbl.setLayoutParams(clp);
+        layout.addView(tvCountLbl);
+
+        final EditText etCount = new EditText(this);
+        etCount.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etCount.setText("25");
+        etCount.setSelection(etCount.getText().length());
+
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] presets = new int[]{10, 25, 50, 100, 0};
+        final String[] labels = new String[]{"10", "25", "50", "100", "All"};
+        for (int i = 0; i < presets.length; i++) {
+            final int pVal = presets[i];
+            Button cb = new Button(this);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            cp.leftMargin = (int) (2 * d);
+            cp.rightMargin = (int) (2 * d);
+            cb.setLayoutParams(cp);
+            cb.setText(labels[i]);
+            cb.setAllCaps(false);
+            cb.setTextSize(11f);
+            cb.setPadding(2, (int) (6 * d), 2, (int) (6 * d));
+            cb.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    int maxAvail = studiedCounts.get(selectedIdx[0]);
+                    int val = (pVal == 0) ? Math.max(1, maxAvail) : pVal;
+                    etCount.setText(String.valueOf(val));
+                    etCount.setSelection(etCount.getText().length());
+                }
+            });
+            chipRow.addView(cb);
+        }
+        layout.addView(chipRow);
+        layout.addView(etCount);
+
+        final Runnable refreshDeckHighlight = new Runnable() {
+            public void run() {
+                for (int i = 0; i < deckBtns.size(); i++) {
+                    Button b = deckBtns.get(i);
+                    boolean sel = (i == selectedIdx[0]);
+                    android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+                    gd.setCornerRadius(6 * d);
+                    gd.setColor(sel ? 0xFF1E293B : ThemeManager.getCardBackgroundColor(DeckListActivity.this));
+                    gd.setStroke((int) Math.max(1, d), sel ? 0xFF60A5FA : ThemeManager.getDividerColor(DeckListActivity.this));
+                    b.setBackgroundDrawable(gd);
+                    b.setTextColor(sel ? 0xFFFFFFFF : ThemeManager.getPrimaryTextColor(DeckListActivity.this));
+                }
+            }
+        };
+
+        for (int i = 0; i < deckBtns.size(); i++) {
+            final int idx = i;
+            deckBtns.get(i).setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    selectedIdx[0] = idx;
+                    refreshDeckHighlight.run();
+                }
+            });
+        }
+        refreshDeckHighlight.run();
+
+        builder.setView(layout);
+        builder.setPositiveButton("Go", new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                int idx = selectedIdx[0];
+                if (studiedCounts.get(idx) <= 0) {
+                    Toast.makeText(DeckListActivity.this, "No studied cards in " + parentDecks.get(idx).name + " yet", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                int limit = 25;
+                try {
+                    limit = Integer.parseInt(etCount.getText().toString().trim());
+                } catch (Exception ignored) {}
+                if (limit <= 0) limit = studiedCounts.get(idx);
+                startRevision(parentDecks.get(idx), limit);
+            }
+        });
+        builder.setNegativeButton("Cancel", null);
+        builder.show();
     }
 
     @Override

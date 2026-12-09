@@ -108,6 +108,23 @@
         android:paddingBottom="60dp"
         android:clipToPadding="false" />
 
+    <!-- Revise Button (bottom-left) -->
+    <Button
+        android:id="@+id/btn_revise_fab"
+        android:layout_width="wrap_content"
+        android:layout_height="44dp"
+        android:layout_alignParentBottom="true"
+        android:layout_alignParentLeft="true"
+        android:layout_marginLeft="14dp"
+        android:layout_marginBottom="14dp"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:text="↻ Revise"
+        android:textAllCaps="false"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:textColor="@color/white" />
+
     <!-- Floating Action Button (+) -->
     <ImageButton
         android:id="@+id/fab_add"
