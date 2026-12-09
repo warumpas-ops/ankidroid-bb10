@@ -86,6 +86,28 @@ public class DeckListActivity extends Activity {
             }
         });
 
+        lvDecks.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos >= 0 && pos < visibleNodes.size()) {
+                    final DeckNode node = visibleNodes.get(pos);
+                    if (node.deck != null) {
+                        String[] opts = new String[]{"Study (FSRS)", "Revise Cards (No FSRS)"};
+                        new AlertDialog.Builder(DeckListActivity.this)
+                                .setTitle(node.deck.name)
+                                .setItems(opts, new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        if (which == 0) startStudy(node.deck);
+                                        else startRevision(node.deck);
+                                    }
+                                })
+                                .show();
+                        return true;
+                    }
+                }
+                return false;
+            }
+        });
+
         fabAdd.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 showAddActionDialog();
@@ -383,6 +405,14 @@ public class DeckListActivity extends Activity {
         startActivity(i);
     }
 
+    private void startRevision(Deck deck) {
+        Intent i = new Intent(DeckListActivity.this, StudyActivity.class);
+        i.putExtra(StudyActivity.EXTRA_DECK_ID, deck.id);
+        i.putExtra(StudyActivity.EXTRA_DECK_NAME, deck.name);
+        i.putExtra(StudyActivity.EXTRA_REVISION, true);
+        startActivity(i);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -459,8 +489,8 @@ public class DeckListActivity extends Activity {
             if (collapseState.containsKey(fullName)) {
                 node.isCollapsed = collapseState.get(fullName);
             } else {
-                // Default expanded so user sees their structure
-                node.isCollapsed = false;
+                // Default collapsed so sub-decks stay tucked inside parent folders
+                node.isCollapsed = true;
             }
             nodeMap.put(fullName, node);
         }
@@ -489,10 +519,19 @@ public class DeckListActivity extends Activity {
     }
 
     private void computeSums(DeckNode node) {
-        node.sumNew = (node.deck != null) ? node.deck.newCount : 0;
-        node.sumLearn = (node.deck != null) ? node.deck.learnCount : 0;
-        node.sumReview = (node.deck != null) ? node.deck.reviewCount : 0;
-
+        if (node.deck != null) {
+            // AnkiDatabase.getDecks() already includes children via getDeckAndChildrenIds()
+            node.sumNew = node.deck.newCount;
+            node.sumLearn = node.deck.learnCount;
+            node.sumReview = node.deck.reviewCount;
+            for (DeckNode child : node.children) {
+                computeSums(child);
+            }
+            return;
+        }
+        node.sumNew = 0;
+        node.sumLearn = 0;
+        node.sumReview = 0;
         for (DeckNode child : node.children) {
             computeSums(child);
             node.sumNew += child.sumNew;

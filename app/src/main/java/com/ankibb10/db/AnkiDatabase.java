@@ -467,10 +467,101 @@ public class AnkiDatabase {
     }
 
     public List<Card> getDueCards(long deckId) {
-        DeckConfig cfg = getDeckConf(deckId);
-        int newAllowance = Math.max(0, cfg.newPerDay - countNewStudiedToday(deckId));
-        int revAllowance = Math.max(0, cfg.maxReviews - countReviewStudiedToday(deckId));
-        return getDueCards(deckId, newAllowance, revAllowance);
+        List<Long> didList = getDeckAndChildrenIds(deckId);
+        if (didList.size() <= 1) {
+            DeckConfig cfg = getDeckConf(deckId);
+            int newAllowance = Math.max(0, cfg.newPerDay - countNewStudiedToday(deckId));
+            int revAllowance = Math.max(0, cfg.maxReviews - countReviewStudiedToday(deckId));
+            return getDueCards(deckId, newAllowance, revAllowance);
+        }
+
+        // Parent deck: collect due cards per sub-deck using each sub-deck's own daily limits
+        List<Card> combined = new ArrayList<Card>();
+        java.util.Set<Long> seenIds = new java.util.HashSet<Long>();
+        for (long subDid : didList) {
+            DeckConfig subCfg = getDeckConf(subDid);
+            int newAllow = Math.max(0, subCfg.newPerDay - countNewStudiedTodaySingle(subDid));
+            int revAllow = Math.max(0, subCfg.maxReviews - countReviewStudiedTodaySingle(subDid));
+            List<Card> subCards = getDueCardsSingleDeck(subDid, newAllow, revAllow);
+            for (Card c : subCards) {
+                if (seenIds.add(c.id)) {
+                    combined.add(c);
+                }
+            }
+        }
+        return combined;
+    }
+
+    private int countNewStudiedTodaySingle(long did) {
+        try {
+            long dayStartMs = (mColCrt + (long) todayDays() * 86400L) * 1000L;
+            Cursor c = mDb.rawQuery(
+                    "SELECT COUNT(DISTINCT cid) FROM revlog WHERE id >= ? AND type = 0 AND cid IN (SELECT id FROM cards WHERE did = ? AND queue != 0)",
+                    new String[]{String.valueOf(dayStartMs), String.valueOf(did)});
+            int n = 0;
+            if (c.moveToFirst()) n = c.getInt(0);
+            c.close();
+            return n;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private int countReviewStudiedTodaySingle(long did) {
+        try {
+            long dayStartMs = (mColCrt + (long) todayDays() * 86400L) * 1000L;
+            Cursor c = mDb.rawQuery(
+                    "SELECT COUNT(DISTINCT cid) FROM revlog WHERE id >= ? AND type IN (1, 2) AND cid IN (SELECT id FROM cards WHERE did = ? AND type != 0)",
+                    new String[]{String.valueOf(dayStartMs), String.valueOf(did)});
+            int n = 0;
+            if (c.moveToFirst()) n = c.getInt(0);
+            c.close();
+            return n;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private List<Card> getDueCardsSingleDeck(long did, int newLimit, int revLimit) {
+        List<Card> cards = new ArrayList<Card>();
+        int today = todayDays();
+        long nowSec = System.currentTimeMillis() / 1000;
+
+        Cursor c = mDb.rawQuery(
+                "SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data " +
+                "FROM cards WHERE did = ? AND queue=1 AND due<=? ORDER BY due",
+                new String[]{String.valueOf(did), String.valueOf(nowSec)});
+        cards.addAll(rowsToCards(c));
+        c.close();
+
+        if (revLimit > 0) {
+            c = mDb.rawQuery(
+                    "SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data " +
+                    "FROM cards WHERE did = ? AND queue=2 AND due<=? ORDER BY due LIMIT ?",
+                    new String[]{String.valueOf(did), String.valueOf(today), String.valueOf(revLimit)});
+            cards.addAll(rowsToCards(c));
+            c.close();
+        }
+
+        if (newLimit > 0) {
+            c = mDb.rawQuery(
+                    "SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data " +
+                    "FROM cards WHERE did = ? AND queue=0 ORDER BY due LIMIT ?",
+                    new String[]{String.valueOf(did), String.valueOf(newLimit)});
+            cards.addAll(rowsToCards(c));
+            c.close();
+        }
+
+        for (Card card : cards) {
+            try {
+                renderCard(card);
+            } catch (Throwable t) {
+                Log.e(TAG, "renderCard failed for card " + card.id, t);
+                card.frontHtml = wrapHtml("<p>Card #" + card.id + "</p>");
+                card.backHtml = wrapHtml("<p>Card #" + card.id + "</p>");
+            }
+        }
+        return cards;
     }
 
     public List<Card> getDueCards(long deckId, int newLimit, int revLimit) {
@@ -527,6 +618,41 @@ public class AnkiDatabase {
         int newAllowance = Math.min(totalLimit, Math.max(0, cfg.newPerDay - countNewStudiedToday(deckId)));
         int revAllowance = Math.min(totalLimit, Math.max(0, cfg.maxReviews - countReviewStudiedToday(deckId)));
         return getDueCards(deckId, newAllowance, revAllowance);
+    }
+
+    public List<Card> getRevisionCards(long deckId, int limit) {
+        List<Card> cards = new ArrayList<Card>();
+        List<Long> didList = getDeckAndChildrenIds(deckId);
+        String inClause = makeInClause(didList);
+
+        // Prefer cards already studied/seen (reps > 0 or in learn/review queue)
+        Cursor c = mDb.rawQuery(
+                "SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data " +
+                "FROM cards WHERE did IN (" + inClause + ") AND queue>=0 AND (reps>0 OR queue IN (1,2)) ORDER BY RANDOM() LIMIT ?",
+                new String[]{String.valueOf(limit)});
+        cards.addAll(rowsToCards(c));
+        c.close();
+
+        // Fallback: if none studied yet, allow revising any non-suspended card in deck
+        if (cards.isEmpty()) {
+            c = mDb.rawQuery(
+                    "SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data " +
+                    "FROM cards WHERE did IN (" + inClause + ") AND queue>=0 ORDER BY RANDOM() LIMIT ?",
+                    new String[]{String.valueOf(limit)});
+            cards.addAll(rowsToCards(c));
+            c.close();
+        }
+
+        for (Card card : cards) {
+            try {
+                renderCard(card);
+            } catch (Throwable t) {
+                Log.e(TAG, "renderCard failed for card " + card.id, t);
+                card.frontHtml = wrapHtml("<p>Card #" + card.id + "</p>");
+                card.backHtml = wrapHtml("<p>Card #" + card.id + "</p>");
+            }
+        }
+        return cards;
     }
 
     private List<Card> rowsToCards(Cursor c) {
@@ -644,6 +770,7 @@ public class AnkiDatabase {
                 ".anki-sound-container { margin: 8px auto; text-align: center; }" +
                 ".anki-sound-btn { display: inline-block; background-color: #007AFF; color: #FFFFFF; border: none; border-radius: 18px; padding: 6px 14px; font-size: 13px; font-weight: bold; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.18); }" +
                 ".anki-sound-btn:active { background-color: #0056B3; }" +
+                ".anki-hint a { color: #007AFF; text-decoration: underline; font-size: 14px; }" +
                 "</style>" +
                 customStyle +
                 "</head><body><div class='card'>" +
@@ -726,17 +853,70 @@ public class AnkiDatabase {
     }
 
     private String applyTemplate(String tmpl, Map<String, String> fields, int clozeOrd, boolean isBack) {
-        String result = tmpl;
+        String normalized = tmpl == null ? "" : tmpl
+                .replaceAll("\\{\\{\\s+([^}]+?)\\s*\\}\\}", "{{$1}}")
+                .replaceAll("\\{\\{([^}]+?)\\s+\\}\\}", "{{$1}}");
+        String result = processConditionals(normalized, fields);
         for (Map.Entry<String, String> e : fields.entrySet()) {
+            String key = e.getKey();
             String val = e.getValue() == null ? "" : e.getValue();
             String processed = renderCloze(val, clozeOrd, isBack);
-            result = result.replace("{{" + e.getKey() + "}}", processed);
-            result = result.replace("{{cloze:" + e.getKey() + "}}", processed);
-            result = result.replace("{{text:" + e.getKey() + "}}", stripHtml(processed));
+            result = result.replace("{{" + key + "}}", processed);
+            result = result.replace("{{cloze:" + key + "}}", processed);
+            result = result.replace("{{text:" + key + "}}", stripHtml(processed));
+            result = result.replace("{{furigana:" + key + "}}", renderFurigana(processed));
+            result = result.replace("{{kanji:" + key + "}}", renderKanjiOnly(processed));
+            result = result.replace("{{kana:" + key + "}}", renderKanaOnly(processed));
+            if (result.contains("{{hint:" + key + "}}")) {
+                String hintHtml = processed.trim().isEmpty() ? "" :
+                        "<div class='anki-hint'><a href='#' onclick='this.nextElementSibling.style.display=\"block\";this.style.display=\"none\";return false;'>Show " + key + "</a><div style='display:none'>" + processed + "</div></div>";
+                result = result.replace("{{hint:" + key + "}}", hintHtml);
+            }
         }
         result = result.replaceAll("\\{\\{[^}]+\\}\\}", "");
         result = renderSoundTags(result);
         return result;
+    }
+
+    private String processConditionals(String tmpl, Map<String, String> fields) {
+        if (tmpl == null || (!tmpl.contains("{{#") && !tmpl.contains("{{^"))) return tmpl;
+        String res = tmpl;
+        Pattern condPat = Pattern.compile("\\{\\{([#^])([^}]+)\\}\\}([\\s\\S]*?)\\{\\{/\\2\\}\\}");
+        for (int pass = 0; pass < 5; pass++) {
+            Matcher m = condPat.matcher(res);
+            if (!m.find()) break;
+            m.reset();
+            StringBuffer sb = new StringBuffer();
+            while (m.find()) {
+                String op = m.group(1);
+                String fieldName = m.group(2).trim();
+                String inner = m.group(3);
+                String val = fields.get(fieldName);
+                boolean hasVal = val != null && !val.trim().isEmpty();
+                boolean keep = "#".equals(op) ? hasVal : !hasVal;
+                m.appendReplacement(sb, Matcher.quoteReplacement(keep ? inner : ""));
+            }
+            m.appendTail(sb);
+            res = sb.toString();
+        }
+        return res;
+    }
+
+    private String renderFurigana(String text) {
+        if (text == null || !text.contains("[")) return text;
+        return text.replaceAll(" ?([^\\s<>\\[\\]]+)\\[([^\\]]+)\\]", "<ruby><rb>$1</rb><rt>$2</rt></ruby>");
+    }
+
+    private String renderKanjiOnly(String text) {
+        if (text == null) return "";
+        String out = text.replaceAll(" ?([^\\s<>\\[\\]]+)\\[[^\\]]+\\]", "$1");
+        out = out.replaceAll("<rt>[^<]*</rt>", "");
+        return out;
+    }
+
+    private String renderKanaOnly(String text) {
+        if (text == null) return "";
+        return text.replaceAll(" ?[^\\s<>\\[\\]]+\\[([^\\]]+)\\]", "$1");
     }
 
     public static final Pattern SOUND_PATTERN = Pattern.compile("\\[sound:([^\\]]+)\\]");
@@ -750,8 +930,9 @@ public class AnkiDatabase {
             String cleanName = soundFile;
             int slash = cleanName.lastIndexOf('/');
             if (slash >= 0) cleanName = cleanName.substring(slash + 1);
+            String escapedAttr = soundFile.replace("&", "&amp;").replace("\"", "&quot;").replace("'", "&#39;");
             String replacement = "<div class='anki-sound-container'>" +
-                    "<button type='button' class='anki-sound-btn' onclick='if(window.AnkiAudio){window.AnkiAudio.playAudio(\"" + Matcher.quoteReplacement(soundFile) + "\");} return false;'>" +
+                    "<button type='button' class='anki-sound-btn' data-sound=\"" + Matcher.quoteReplacement(escapedAttr) + "\" onclick='if(window.AnkiAudio){window.AnkiAudio.playAudio(this.getAttribute(\"data-sound\"));} return false;'>" +
                     "▶ 🔊 " + Matcher.quoteReplacement(cleanName) + "</button></div>";
             m.appendReplacement(sb, replacement);
         }
