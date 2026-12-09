@@ -356,7 +356,9 @@ public class DeckListActivity extends Activity {
         etPass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         layout.addView(etPass);
 
-        builder.setView(layout);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(layout);
+        builder.setView(sv);
         builder.setPositiveButton("Connect & Sync", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dialog, int which) {
                 final String email = etEmail.getText().toString().trim();
@@ -524,7 +526,22 @@ public class DeckListActivity extends Activity {
         final EditText etCount = new EditText(this);
         etCount.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         etCount.setText("25");
+        etCount.setHint("type number...");
+        etCount.setTextSize(14f);
+        etCount.setTextColor(ThemeManager.getPrimaryTextColor(this));
+        etCount.setHintTextColor(ThemeManager.getSecondaryTextColor(this));
+        etCount.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        android.graphics.drawable.GradientDrawable inBg = new android.graphics.drawable.GradientDrawable();
+        inBg.setCornerRadius(6 * d);
+        inBg.setColor(ThemeManager.getCardBackgroundColor(this));
+        inBg.setStroke((int) Math.max(1, d), ThemeManager.getDividerColor(this));
+        etCount.setBackgroundDrawable(inBg);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        etLp.bottomMargin = (int) (6 * d);
+        etCount.setLayoutParams(etLp);
         etCount.setSelection(etCount.getText().length());
+        layout.addView(etCount);
 
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -541,6 +558,12 @@ public class DeckListActivity extends Activity {
             cb.setAllCaps(false);
             cb.setTextSize(11f);
             cb.setPadding(2, (int) (6 * d), 2, (int) (6 * d));
+            android.graphics.drawable.GradientDrawable cbg = new android.graphics.drawable.GradientDrawable();
+            cbg.setCornerRadius(4 * d);
+            cbg.setColor(ThemeManager.getCardBackgroundColor(this));
+            cbg.setStroke((int) Math.max(1, d), ThemeManager.getDividerColor(this));
+            cb.setBackgroundDrawable(cbg);
+            cb.setTextColor(ThemeManager.getPrimaryTextColor(this));
             cb.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     int maxAvail = studiedCounts.get(selectedIdx[0]);
@@ -552,7 +575,6 @@ public class DeckListActivity extends Activity {
             chipRow.addView(cb);
         }
         layout.addView(chipRow);
-        layout.addView(etCount);
 
         final Runnable refreshDeckHighlight = new Runnable() {
             public void run() {
@@ -580,7 +602,9 @@ public class DeckListActivity extends Activity {
         }
         refreshDeckHighlight.run();
 
-        builder.setView(layout);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(layout);
+        builder.setView(sv);
         builder.setPositiveButton("Go", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dialog, int which) {
                 int idx = selectedIdx[0];
@@ -827,7 +851,9 @@ public class DeckListActivity extends Activity {
         layout.setPadding(24, 16, 24, 16);
         layout.addView(etFront);
         layout.addView(etBack);
-        builder.setView(layout);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(layout);
+        builder.setView(sv);
 
         builder.setPositiveButton("Add", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dialog, int which) {
@@ -864,7 +890,9 @@ public class DeckListActivity extends Activity {
         LinearLayout layout = new LinearLayout(this);
         layout.setPadding(24, 16, 24, 16);
         layout.addView(etName);
-        builder.setView(layout);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(layout);
+        builder.setView(sv);
 
         builder.setPositiveButton("Create", new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dialog, int which) {
