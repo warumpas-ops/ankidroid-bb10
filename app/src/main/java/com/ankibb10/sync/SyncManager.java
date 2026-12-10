@@ -191,6 +191,15 @@ public class SyncManager {
                     localDb.close();
                 } catch (Exception ignored) {}
 
+                File mediaDir = new File(new File(dbPath).getParentFile(), "collection.media");
+                final SyncListener mediaCb = listener;
+                client.downloadMissingMedia(mediaDir, new AnkiWebSyncClient.MediaProgressListener() {
+                    @Override
+                    public void onProgress(String msg) {
+                        if (mediaCb != null) mediaCb.onProgress(msg);
+                    }
+                });
+
                 prefs.edit().putLong(KEY_LAST_SYNC, System.currentTimeMillis()).commit();
                 listener.onSuccess("Downloaded latest collection!");
                 return;
@@ -234,6 +243,15 @@ public class SyncManager {
                     localDb.checkpointWal();
                     localDb.close();
                 } catch (Exception ignored) {}
+
+                File mediaDir = new File(new File(dbPath).getParentFile(), "collection.media");
+                final SyncListener mediaCb = listener;
+                client.downloadMissingMedia(mediaDir, new AnkiWebSyncClient.MediaProgressListener() {
+                    @Override
+                    public void onProgress(String msg) {
+                        if (mediaCb != null) mediaCb.onProgress(msg);
+                    }
+                });
 
                 prefs.edit().putLong(KEY_LAST_SYNC, System.currentTimeMillis()).commit();
                 listener.onSuccess("Synced: latest collection downloaded from AnkiWeb!");

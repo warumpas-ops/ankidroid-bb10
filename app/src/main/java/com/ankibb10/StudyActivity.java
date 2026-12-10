@@ -145,6 +145,9 @@ public class StudyActivity extends Activity {
             if (wvCard != null) {
                 WebSettings ws = wvCard.getSettings();
                 ws.setJavaScriptEnabled(true);
+                ws.setUseWideViewPort(false);
+                ws.setLoadWithOverviewMode(false);
+                wvCard.setHorizontalScrollBarEnabled(false);
                 ws.setDefaultTextEncodingName("UTF-8");
                 ws.setBuiltInZoomControls(false);
                 ws.setAllowFileAccess(true);

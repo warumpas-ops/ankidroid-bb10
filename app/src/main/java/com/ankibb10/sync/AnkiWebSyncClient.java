@@ -2,6 +2,7 @@ package com.ankibb10.sync;
 
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -503,6 +504,174 @@ public class AnkiWebSyncClient {
         while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
         in.close();
         out.close();
+    }
+
+    public interface MediaProgressListener {
+        void onProgress(String msg);
+    }
+
+    public int downloadMissingMedia(File mediaDir, MediaProgressListener listener) {
+        if (mHostKey == null || mHostKey.isEmpty() || mediaDir == null) return 0;
+        int totalSaved = 0;
+        try {
+            if (!mediaDir.exists()) mediaDir.mkdirs();
+            String msyncBase = mSyncBase.endsWith("/sync")
+                    ? mSyncBase.substring(0, mSyncBase.length() - 5) + "/msync"
+                    : mSyncBase + "/msync";
+
+            // 1. Begin media sync session
+            JSONObject beginResp = postMsyncJson(msyncBase + "/begin", new JSONObject(), null);
+            JSONObject beginData = beginResp.has("data") ? beginResp.optJSONObject("data") : beginResp;
+            if (beginData == null) return 0;
+            String sk = beginData.optString("sk", "");
+            if (sk.isEmpty()) return 0;
+
+            // 2. Fetch media changes from lastUsn = 0
+            java.util.List<String> toDownload = new java.util.ArrayList<String>();
+            long lastUsn = 0;
+            for (int page = 0; page < 40; page++) {
+                JSONObject req = new JSONObject();
+                req.put("lastUsn", lastUsn);
+                JSONObject chResp = postMsyncJson(msyncBase + "/mediaChanges", req, sk);
+                JSONArray arr = chResp.optJSONArray("data");
+                if (arr == null || arr.length() == 0) break;
+                long maxUsn = lastUsn;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONArray row = arr.optJSONArray(i);
+                    if (row == null || row.length() < 3) continue;
+                    String fname = row.optString(0, "");
+                    long usn = row.optLong(1, 0);
+                    if (usn > maxUsn) maxUsn = usn;
+                    boolean deleted = row.isNull(2);
+                    if (!deleted && !fname.isEmpty() && !new File(mediaDir, fname).exists()) {
+                        toDownload.add(fname);
+                    }
+                }
+                if (maxUsn <= lastUsn || arr.length() < 250) break;
+                lastUsn = maxUsn;
+            }
+
+            if (toDownload.isEmpty()) return 0;
+
+            // 3. Download in batches of 25
+            for (int start = 0; start < toDownload.size(); start += 25) {
+                int end = Math.min(toDownload.size(), start + 25);
+                if (listener != null) {
+                    listener.onProgress("Downloading media (" + (start + 1) + "/" + toDownload.size() + ")...");
+                }
+                JSONArray batch = new JSONArray();
+                for (int i = start; i < end; i++) batch.put(toDownload.get(i));
+                JSONObject dlReq = new JSONObject();
+                dlReq.put("files", batch);
+                totalSaved += downloadMediaZipBatch(msyncBase + "/downloadFiles", dlReq, sk, mediaDir);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Media sync skipped/error: " + e.getMessage());
+        }
+        return totalSaved;
+    }
+
+    private JSONObject postMsyncJson(String url, JSONObject payload, String sk) throws Exception {
+        String boundary = "----AnkiMsync" + System.currentTimeMillis();
+        HttpURLConnection conn = openConnection(url, "POST");
+        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(60000);
+
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        writeField(body, boundary, "k", mHostKey);
+        writeField(body, boundary, "v", CLIENT_VER);
+        writeField(body, boundary, "c", "1");
+        if (sk != null && !sk.isEmpty()) {
+            writeField(body, boundary, "s", sk);
+        }
+        byte[] gz = gzipBytes(payload.toString().getBytes("UTF-8"));
+        writeFileField(body, boundary, "data", "data", gz);
+        writeBoundaryEnd(body, boundary);
+
+        byte[] reqBytes = body.toByteArray();
+        conn.setFixedLengthStreamingMode(reqBytes.length);
+        OutputStream os = conn.getOutputStream();
+        os.write(reqBytes);
+        os.flush();
+        os.close();
+
+        int code = conn.getResponseCode();
+        if (code != 200) {
+            String err = tryReadError(conn);
+            conn.disconnect();
+            throw new Exception("msync HTTP " + code + ": " + err);
+        }
+        String resp = readString(conn.getInputStream());
+        conn.disconnect();
+        return new JSONObject(resp);
+    }
+
+    private int downloadMediaZipBatch(String url, JSONObject payload, String sk, File mediaDir) throws Exception {
+        String boundary = "----AnkiMsync" + System.currentTimeMillis();
+        HttpURLConnection conn = openConnection(url, "POST");
+        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(30000);
+        conn.setReadTimeout(120000);
+
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        writeField(body, boundary, "k", mHostKey);
+        writeField(body, boundary, "v", CLIENT_VER);
+        writeField(body, boundary, "c", "1");
+        writeField(body, boundary, "s", sk);
+        byte[] gz = gzipBytes(payload.toString().getBytes("UTF-8"));
+        writeFileField(body, boundary, "data", "data", gz);
+        writeBoundaryEnd(body, boundary);
+
+        byte[] reqBytes = body.toByteArray();
+        conn.setFixedLengthStreamingMode(reqBytes.length);
+        OutputStream os = conn.getOutputStream();
+        os.write(reqBytes);
+        os.flush();
+        os.close();
+
+        int code = conn.getResponseCode();
+        if (code != 200) {
+            conn.disconnect();
+            return 0;
+        }
+
+        java.util.Map<String, byte[]> entries = new java.util.HashMap<String, byte[]>();
+        JSONObject meta = null;
+        java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(conn.getInputStream());
+        java.util.zip.ZipEntry ze;
+        byte[] buf = new byte[8192];
+        while ((ze = zis.getNextEntry()) != null) {
+            ByteArrayOutputStream eOut = new ByteArrayOutputStream();
+            int n;
+            while ((n = zis.read(buf)) != -1) eOut.write(buf, 0, n);
+            zis.closeEntry();
+            if ("_meta".equals(ze.getName())) {
+                meta = new JSONObject(eOut.toString("UTF-8"));
+            } else {
+                entries.put(ze.getName(), eOut.toByteArray());
+            }
+        }
+        zis.close();
+        conn.disconnect();
+
+        if (meta == null) return 0;
+        int saved = 0;
+        java.util.Iterator<String> keys = meta.keys();
+        while (keys.hasNext()) {
+            String idx = keys.next();
+            String fname = meta.optString(idx, "");
+            byte[] bytes = entries.get(idx);
+            if (fname.isEmpty() || bytes == null) continue;
+            File out = new File(mediaDir, new File(fname).getName());
+            FileOutputStream fos = new FileOutputStream(out);
+            fos.write(bytes);
+            fos.close();
+            saved++;
+        }
+        return saved;
     }
 
     public String getHostKey() { return mHostKey; }

@@ -9,8 +9,8 @@ android {
         applicationId 'com.ankibb10'
         minSdkVersion 18
         targetSdkVersion 22
-        versionCode 12
-        versionName '1.1.6'
+        versionCode 13
+        versionName '1.1.7'
     }
 
     signingConfigs {

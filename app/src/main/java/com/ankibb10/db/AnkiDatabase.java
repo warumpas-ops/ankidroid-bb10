@@ -775,14 +775,29 @@ public class AnkiDatabase {
         if (modelCss != null && !modelCss.trim().isEmpty()) {
             customStyle = "<style>" + modelCss + "</style>";
         }
+        boolean isRefold = content.contains("customCard");
+        String refoldOverrides = isRefold ?
+                "html, body { background-color: #1E1F22 !important; }" +
+                ".card { background: transparent !important; box-shadow: none !important; margin: 4px !important; padding: 4px !important; min-height: 0 !important; }" +
+                ".customCard { background: #0D0914; border: 1px solid #2A2238; border-radius: 8px; color: #F2F2F2; width: 100% !important; max-width: 100% !important; margin: 0 auto !important; padding: 14px 12px; box-sizing: border-box; overflow: hidden; }" +
+                ".customCard .targetWord { font-size: 24px; font-weight: bold; color: #FFFFFF; text-align: center; margin-bottom: 8px; }" +
+                ".customCard .exampleSentence { font-size: 14px; color: #B8B8C2; text-align: left; line-height: 1.4; }" +
+                ".customCard .section { border-top: 1px solid #241E30; padding-top: 10px; margin-top: 10px; text-align: left; }" +
+                ".customCard .header { font-size: 11px; color: #8C8599; margin-bottom: 4px; }" +
+                ".customCard .anki-sound-container { display: inline-block; margin: 2px 4px; vertical-align: middle; }" +
+                ".customCard .anki-sound-btn { background: transparent !important; color: #8B5CF6 !important; box-shadow: none !important; padding: 2px 8px !important; font-size: 17px !important; border-radius: 4px !important; }" +
+                ".customCard .image img, .customCard img { max-width: 100% !important; height: auto !important; display: block; margin: 6px auto; }" +
+                ".customCard .linkButton img { display: inline-block !important; width: 16px !important; height: 16px !important; margin: 0 4px 0 0 !important; vertical-align: middle; }"
+                : "";
         return "<!DOCTYPE html><html><head>" +
                 "<meta charset='UTF-8'/>" +
-                "<meta name='viewport' content='width=device-width, initial-scale=1, user-scalable=no'/>" +
+                "<meta name='viewport' content='width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'/>" +
                 "<style>" +
-                "* { -webkit-box-sizing: border-box; box-sizing: border-box; }" +
+                "* { -webkit-box-sizing: border-box; box-sizing: border-box; max-width: 100%; }" +
                 "html, body {" +
                 "  margin: 0; padding: 0;" +
                 "  width: 100%; height: 100%;" +
+                "  overflow-x: hidden;" +
                 "  background-color: #ECEFF1;" +
                 "  font-family: -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif;" +
                 "}" +
@@ -797,6 +812,7 @@ public class AnkiDatabase {
                 "  color: #212121;" +
                 "  line-height: 1.45;" +
                 "  word-wrap: break-word;" +
+                "  overflow-x: hidden;" +
                 "}" +
                 "hr#answer {" +
                 "  border: 0;" +
@@ -807,12 +823,13 @@ public class AnkiDatabase {
                 "table { margin: 0 auto; border-collapse: collapse; }" +
                 "th, td { padding: 6px 10px; border: 1px solid #CFD8DC; }" +
                 ".cloze { font-weight: bold; color: #0084FF; }" +
-                ".anki-sound-container { margin: 8px auto; text-align: center; }" +
-                ".anki-sound-btn { display: inline-block; background-color: #007AFF; color: #FFFFFF; border: none; border-radius: 18px; padding: 6px 14px; font-size: 13px; font-weight: bold; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.18); }" +
+                ".anki-sound-container { margin: 6px auto; text-align: center; display: inline-block; }" +
+                ".anki-sound-btn { display: inline-block; background-color: #007AFF; color: #FFFFFF; border: none; border-radius: 18px; padding: 6px 14px; font-size: 14px; font-weight: bold; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.18); }" +
                 ".anki-sound-btn:active { background-color: #0056B3; }" +
                 ".anki-hint a { color: #007AFF; text-decoration: underline; font-size: 14px; }" +
                 "</style>" +
                 customStyle +
+                (refoldOverrides.isEmpty() ? "" : "<style>" + refoldOverrides + "</style>") +
                 "</head><body><div class='card'>" +
                 content +
                 HTML_SUFFIX;
@@ -971,9 +988,9 @@ public class AnkiDatabase {
             int slash = cleanName.lastIndexOf('/');
             if (slash >= 0) cleanName = cleanName.substring(slash + 1);
             String escapedAttr = soundFile.replace("&", "&amp;").replace("\"", "&quot;").replace("'", "&#39;");
-            String replacement = "<div class='anki-sound-container'>" +
+            String replacement = "<span class='anki-sound-container'>" +
                     "<button type='button' class='anki-sound-btn' data-sound=\"" + Matcher.quoteReplacement(escapedAttr) + "\" onclick='if(window.AnkiAudio){window.AnkiAudio.playAudio(this.getAttribute(\"data-sound\"));} return false;'>" +
-                    "▶ 🔊 " + Matcher.quoteReplacement(cleanName) + "</button></div>";
+                    "▶</button></span>";
             m.appendReplacement(sb, replacement);
         }
         m.appendTail(sb);
